@@ -1,0 +1,59 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: pic-app
+    restart: unless-stopped
+    working_dir: /var/www/html
+    volumes:
+      - ./:/var/www/html
+    ports:
+      - "8000:8000"
+    environment:
+      APP_ENV: local
+      APP_DEBUG: "true"
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_PORT: 3306
+      DB_DATABASE: tinh_diem
+      DB_USERNAME: root
+      DB_PASSWORD: ""
+    depends_on:
+      mysql:
+        condition: service_healthy
+    command: ["sh", "/var/www/html/docker-entrypoint.sh"]
+
+  mysql:
+    image: mysql:8.0
+    container_name: pic-mysql
+    restart: unless-stopped
+    ports:
+      - "3309:3306"
+    environment:
+      MYSQL_DATABASE: tinh_diem
+      MYSQL_ALLOW_EMPTY_PASSWORD: "yes"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot"]
+      timeout: 5s
+      retries: 10
+      interval: 10s
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: pic-phpmyadmin
+    restart: unless-stopped
+    ports:
+      - "8082:80"
+    environment:
+      PMA_HOST: mysql
+      PMA_PORT: 3306
+      PMA_USER: root
+      PMA_PASSWORD: ""
+    depends_on:
+      - mysql
+
+volumes:
+  mysql_data:
