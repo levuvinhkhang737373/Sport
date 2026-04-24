@@ -17,20 +17,28 @@ class TournamentStateService
     public function buildState(Tournament $tournament): array
     {
         $tournament->load([
+            'groups',
             'teams' => fn ($query) => $query->orderBy('group_name')->orderBy('code'),
             'matches.teamA',
             'matches.teamB',
             'matches.winner',
         ]);
 
+        $this->ensureKnockoutBracketStructure($tournament);
+
         if ($tournament->knockout_locked_at === null) {
             $this->syncUnlockedQuarterfinals($tournament);
-            $tournament->load([
-                'matches.teamA',
-                'matches.teamB',
-                'matches.winner',
-            ]);
+        } else {
+            $this->propagateKnockout($tournament);
         }
+
+        $tournament->load([
+            'groups',
+            'teams' => fn ($query) => $query->orderBy('group_name')->orderBy('code'),
+            'matches.teamA',
+            'matches.teamB',
+            'matches.winner',
+        ]);
 
         $groupNames = $this->resolveGroupNames($tournament);
 
@@ -110,6 +118,7 @@ class TournamentStateService
                 'slug' => $tournament->slug,
                 'sport_type' => $tournament->sport_type,
                 'status' => $tournament->status,
+                'knockout_teams_per_group' => max(1, (int) ($tournament->knockout_teams_per_group ?? 2)),
             ],
             'groups' => $groups,
             'schedule' => $schedule,
@@ -128,77 +137,105 @@ class TournamentStateService
         return $this->calculatePickleballStandings($tournament, $group);
     }
 
+    /**
+     * Legacy method name kept to avoid changing controller contracts.
+     */
     public function syncUnlockedQuarterfinals(Tournament $tournament): void
     {
-        $tournament->loadMissing('teams', 'matches');
+        $tournament->loadMissing('groups', 'teams', 'matches');
 
-        $groupNames = $this->resolveGroupNames($tournament);
-        foreach (['A', 'B', 'C', 'D'] as $requiredGroup) {
-            if (! in_array($requiredGroup, $groupNames, true)) {
-                return;
-            }
+        $this->ensureKnockoutBracketStructure($tournament);
+
+        $freshTournament = $tournament->fresh();
+        if (! $freshTournament instanceof Tournament) {
+            return;
         }
 
-        $matches = $tournament->matches()->where('phase', 'knockout')->get()->keyBy('match_key');
-        foreach (['qf1', 'qf2', 'qf3', 'qf4'] as $requiredMatchKey) {
-            if (! $matches->has($requiredMatchKey)) {
-                return;
-            }
+        $freshTournament->loadMissing('groups', 'teams', 'matches');
+
+        $structure = $this->resolveKnockoutStructure($freshTournament);
+        if ($structure === null) {
+            return;
         }
 
-        $standings = [
-            'A' => $this->calculateStandings($tournament, 'A'),
-            'B' => $this->calculateStandings($tournament, 'B'),
-            'C' => $this->calculateStandings($tournament, 'C'),
-            'D' => $this->calculateStandings($tournament, 'D'),
-        ];
+        $firstRound = $structure['rounds'][0] ?? null;
+        if (! is_array($firstRound)) {
+            return;
+        }
 
-        $mapping = [
-            'qf1' => [$standings['A'][0]['db_id'] ?? null, $standings['B'][1]['db_id'] ?? null],
-            'qf2' => [$standings['B'][0]['db_id'] ?? null, $standings['A'][1]['db_id'] ?? null],
-            'qf3' => [$standings['C'][0]['db_id'] ?? null, $standings['D'][1]['db_id'] ?? null],
-            'qf4' => [$standings['D'][0]['db_id'] ?? null, $standings['C'][1]['db_id'] ?? null],
-        ];
+        $matches = TournamentMatch::query()
+            ->where('tournament_id', $freshTournament->id)
+            ->where('phase', 'knockout')
+            ->get()
+            ->keyBy('match_key');
 
-        foreach ($mapping as $matchKey => [$teamAId, $teamBId]) {
+        $qualifiedTeamIds = $this->resolveQualifiedTeamIds(
+            $freshTournament,
+            $structure['group_names'],
+            $structure['teams_per_group']
+        );
+
+        $pairings = $this->seedFirstRoundPairings($qualifiedTeamIds, $structure['bracket_size']);
+
+        foreach ($pairings as $slot => [$teamAId, $teamBId]) {
+            $matchKey = $this->buildKnockoutMatchKey($firstRound['stage'], $slot);
             $match = $matches->get($matchKey);
-            if (! $match) {
+            if (! $match instanceof TournamentMatch) {
                 continue;
             }
 
-            $match->forceFill([
-                'team_a_id' => $teamAId,
-                'team_b_id' => $teamBId,
-            ])->save();
+            $this->syncNextMatch($match, $teamAId, $teamBId);
         }
 
-        $this->propagateKnockout($tournament->fresh());
+        $freshAfterSeed = $freshTournament->fresh();
+        if ($freshAfterSeed instanceof Tournament) {
+            $this->propagateKnockout($freshAfterSeed);
+        }
     }
 
     public function propagateKnockout(Tournament $tournament): void
     {
-        $matches = $tournament->matches()->where('phase', 'knockout')->get()->keyBy('match_key');
+        $tournament->loadMissing('groups', 'teams', 'matches');
 
-        if (! isset($matches['sf1'], $matches['sf2'], $matches['f1'])) {
+        $structure = $this->resolveKnockoutStructure($tournament);
+        if ($structure === null) {
             return;
         }
 
-        $sf1WinnerFrom = isset($matches['qf1']) ? $this->winnerTeamId($matches['qf1']) : null;
-        $sf1WinnerFrom2 = isset($matches['qf2']) ? $this->winnerTeamId($matches['qf2']) : null;
-        $sf2WinnerFrom = isset($matches['qf3']) ? $this->winnerTeamId($matches['qf3']) : null;
-        $sf2WinnerFrom2 = isset($matches['qf4']) ? $this->winnerTeamId($matches['qf4']) : null;
-
-        $this->syncNextMatch($matches['sf1'], $sf1WinnerFrom, $sf1WinnerFrom2);
-        $this->syncNextMatch($matches['sf2'], $sf2WinnerFrom, $sf2WinnerFrom2);
-
-        $matches = $tournament->matches()->where('phase', 'knockout')->get()->keyBy('match_key');
-        if (! isset($matches['sf1'], $matches['sf2'], $matches['f1'])) {
+        $rounds = $structure['rounds'];
+        if (count($rounds) < 2) {
             return;
         }
 
-        $final1 = $this->winnerTeamId($matches['sf1']);
-        $final2 = $this->winnerTeamId($matches['sf2']);
-        $this->syncNextMatch($matches['f1'], $final1, $final2);
+        $matches = TournamentMatch::query()
+            ->where('tournament_id', $tournament->id)
+            ->where('phase', 'knockout')
+            ->get()
+            ->keyBy('match_key');
+
+        for ($roundIndex = 1; $roundIndex < count($rounds); $roundIndex++) {
+            $previousRound = $rounds[$roundIndex - 1];
+            $currentRound = $rounds[$roundIndex];
+
+            for ($slot = 1; $slot <= $currentRound['match_count']; $slot++) {
+                $currentKey = $this->buildKnockoutMatchKey($currentRound['stage'], $slot);
+                $currentMatch = $matches->get($currentKey);
+                if (! $currentMatch instanceof TournamentMatch) {
+                    continue;
+                }
+
+                $prevAKey = $this->buildKnockoutMatchKey($previousRound['stage'], ($slot * 2) - 1);
+                $prevBKey = $this->buildKnockoutMatchKey($previousRound['stage'], $slot * 2);
+
+                $prevAMatch = $matches->get($prevAKey);
+                $prevBMatch = $matches->get($prevBKey);
+
+                $winnerA = $prevAMatch instanceof TournamentMatch ? $this->winnerTeamId($prevAMatch) : null;
+                $winnerB = $prevBMatch instanceof TournamentMatch ? $this->winnerTeamId($prevBMatch) : null;
+
+                $this->syncNextMatch($currentMatch, $winnerA, $winnerB);
+            }
+        }
     }
 
     public function resolveWinnerTeamId(TournamentMatch $match, ?int $scoreA, ?int $scoreB): ?int
@@ -216,6 +253,13 @@ class TournamentStateService
 
     private function resolveGroupNames(Tournament $tournament): array
     {
+        $groupCodes = $tournament->groups()
+            ->orderBy('code')
+            ->pluck('code')
+            ->filter(fn ($value) => is_string($value) && $value !== '')
+            ->map(fn (string $value) => strtoupper(trim($value)))
+            ->values();
+
         $teamGroups = $tournament->teams
             ->pluck('group_name')
             ->filter(fn ($value) => is_string($value) && $value !== '')
@@ -229,7 +273,8 @@ class TournamentStateService
             ->map(fn (string $value) => strtoupper(trim($value)))
             ->values();
 
-        return $teamGroups
+        return $groupCodes
+            ->merge($teamGroups)
             ->merge($matchGroups)
             ->unique()
             ->sort()
@@ -275,12 +320,12 @@ class TournamentStateService
         $matches = $tournament->matches
             ->where('phase', 'group')
             ->where('group_name', $group)
+            ->whereIn('status', ['finished', 'playing'])
             ->sortBy('match_no')
             ->values();
 
         foreach ($matches as $match) {
-            $scoreA = $match->score_a;
-            $scoreB = $match->score_b;
+            [$scoreA, $scoreB, $rallyPointA, $rallyPointB] = $this->resolvePickleballScoreCard($match);
 
             $teamA = $stats[$match->team_a_id] ?? null;
             $teamB = $stats[$match->team_b_id] ?? null;
@@ -290,14 +335,16 @@ class TournamentStateService
 
             $teamA['played']++;
             $teamB['played']++;
+
             $teamA['pPlus'] += $scoreA;
             $teamA['pMinus'] += $scoreB;
             $teamB['pPlus'] += $scoreB;
             $teamB['pMinus'] += $scoreA;
-            $teamA['gf'] += $scoreA;
-            $teamA['ga'] += $scoreB;
-            $teamB['gf'] += $scoreB;
-            $teamB['ga'] += $scoreA;
+
+            $teamA['gf'] += $rallyPointA;
+            $teamA['ga'] += $rallyPointB;
+            $teamB['gf'] += $rallyPointB;
+            $teamB['ga'] += $rallyPointA;
 
             if ($scoreA > $scoreB) {
                 $teamA['wins']++;
@@ -307,9 +354,6 @@ class TournamentStateService
                 $teamB['wins']++;
                 $teamB['points'] += 1;
                 $teamA['losses']++;
-            } else {
-                $teamA['draws']++;
-                $teamB['draws']++;
             }
 
             $stats[$match->team_a_id] = $teamA;
@@ -319,8 +363,8 @@ class TournamentStateService
         return $stats
             ->map(function (array $team) {
                 $team['diff'] = $team['pPlus'] - $team['pMinus'];
-                $team['ratio'] = $team['pMinus'] === 0 ? $team['pPlus'] : round($team['pPlus'] / $team['pMinus'], 3);
                 $team['gd'] = $team['gf'] - $team['ga'];
+                $team['ratio'] = $team['pMinus'] === 0 ? (float) $team['pPlus'] : round($team['pPlus'] / $team['pMinus'], 3);
 
                 return $team;
             })
@@ -365,6 +409,7 @@ class TournamentStateService
         $matches = $tournament->matches
             ->where('phase', 'group')
             ->where('group_name', $group)
+            ->whereIn('status', ['finished', 'playing'])
             ->sortBy('match_no')
             ->values();
 
@@ -435,6 +480,10 @@ class TournamentStateService
                 continue;
             }
 
+            if (! in_array($match->status, ['finished', 'playing'], true)) {
+                continue;
+            }
+
             if ($match->team_a_id === $teamAId) {
                 $gf = $match->score_a;
                 $ga = $match->score_b;
@@ -456,14 +505,103 @@ class TournamentStateService
         return $result;
     }
 
+    private function resolvePickleballScoreCard(TournamentMatch $match): array
+    {
+        $details = is_array($match->score_details) ? $match->score_details : [];
+        $mode = (string) ($details['mode'] ?? '');
+
+        if ($mode === 'manual') {
+            $manualScore = is_array($details['manual_score'] ?? null) ? $details['manual_score'] : [];
+            $scoreA = max(0, (int) ($manualScore['a'] ?? $match->score_a ?? 0));
+            $scoreB = max(0, (int) ($manualScore['b'] ?? $match->score_b ?? 0));
+
+            return [$scoreA, $scoreB, $scoreA, $scoreB];
+        }
+
+        $setWinA = max(0, (int) ($match->score_a ?? 0));
+        $setWinB = max(0, (int) ($match->score_b ?? 0));
+
+        [$rallyA, $rallyB] = $this->extractPickleballRallyPoints($match);
+        if ($rallyA === 0 && $rallyB === 0 && ($setWinA > 0 || $setWinB > 0)) {
+            $rallyA = $setWinA;
+            $rallyB = $setWinB;
+        }
+
+        return [$setWinA, $setWinB, $rallyA, $rallyB];
+    }
+
+    private function extractPickleballRallyPoints(TournamentMatch $match): array
+    {
+        $details = is_array($match->score_details) ? $match->score_details : [];
+        $mode = (string) ($details['mode'] ?? '');
+
+        if ($mode === 'manual') {
+            $manualScore = is_array($details['manual_score'] ?? null) ? $details['manual_score'] : [];
+
+            return [
+                max(0, (int) ($manualScore['a'] ?? $match->score_a ?? 0)),
+                max(0, (int) ($manualScore['b'] ?? $match->score_b ?? 0)),
+            ];
+        }
+
+        $sets = $details['sets'] ?? [];
+
+        if (! is_array($sets) || $sets === []) {
+            return [0, 0];
+        }
+
+        $pointA = 0;
+        $pointB = 0;
+
+        foreach ($sets as $set) {
+            if (! is_array($set)) {
+                continue;
+            }
+
+            $pointA += max(0, (int) ($set['a'] ?? 0));
+            $pointB += max(0, (int) ($set['b'] ?? 0));
+        }
+
+        return [$pointA, $pointB];
+    }
+
     private function formatKnockoutState(Tournament $tournament): array
     {
         $matches = $tournament->matches
             ->where('phase', 'knockout')
             ->keyBy('match_key');
 
+        $structure = $this->resolveKnockoutStructure($tournament);
+        $rounds = [];
+
+        if ($structure !== null) {
+            foreach ($structure['rounds'] as $round) {
+                $roundMatches = [];
+
+                for ($slot = 1; $slot <= $round['match_count']; $slot++) {
+                    $matchKey = $this->buildKnockoutMatchKey($round['stage'], $slot);
+                    $match = $matches->get($matchKey);
+                    if (! $match instanceof TournamentMatch) {
+                        continue;
+                    }
+
+                    $roundMatches[] = $this->formatKnockoutMatch($match);
+                }
+
+                $rounds[] = [
+                    'stage' => $round['stage'],
+                    'label' => $round['label'],
+                    'size' => $round['size'],
+                    'matches' => $roundMatches,
+                ];
+            }
+        }
+
         return [
             'locked' => $tournament->knockout_locked_at !== null,
+            'teams_per_group' => max(1, (int) ($tournament->knockout_teams_per_group ?? 2)),
+            'bracket_size' => $structure['bracket_size'] ?? 0,
+            'rounds' => $rounds,
             'qf' => [
                 'qf1' => isset($matches['qf1']) ? $this->formatKnockoutMatch($matches['qf1']) : null,
                 'qf2' => isset($matches['qf2']) ? $this->formatKnockoutMatch($matches['qf2']) : null,
@@ -485,6 +623,9 @@ class TournamentStateService
         return [
             'match_id' => $match->id,
             'phase' => $match->phase,
+            'stage' => $match->stage,
+            'match_key' => $match->match_key,
+            'slot_no' => $match->slot_no,
             's1' => $match->score_a,
             's2' => $match->score_b,
             't1' => $match->teamA?->name ?? '',
@@ -502,9 +643,184 @@ class TournamentStateService
         ];
     }
 
+    private function ensureKnockoutBracketStructure(Tournament $tournament): void
+    {
+        $structure = $this->resolveKnockoutStructure($tournament);
+        if ($structure === null) {
+            return;
+        }
+
+        $existingMatches = TournamentMatch::query()
+            ->where('tournament_id', $tournament->id)
+            ->where('phase', 'knockout')
+            ->get()
+            ->keyBy('match_key');
+
+        foreach ($structure['rounds'] as $round) {
+            $stage = $round['stage'];
+
+            for ($slot = 1; $slot <= $round['match_count']; $slot++) {
+                $matchKey = $this->buildKnockoutMatchKey($stage, $slot);
+                $existingMatch = $existingMatches->get($matchKey);
+
+                if (! $existingMatch instanceof TournamentMatch) {
+                    $created = TournamentMatch::query()->create([
+                        'tournament_id' => $tournament->id,
+                        'phase' => 'knockout',
+                        'stage' => $stage,
+                        'match_key' => $matchKey,
+                        'slot_no' => $slot,
+                        'status' => 'pending',
+                        'score_a' => 0,
+                        'score_b' => 0,
+                        'score_details' => null,
+                    ]);
+
+                    $existingMatches->put($matchKey, $created);
+
+                    continue;
+                }
+
+                if (
+                    $existingMatch->phase !== 'knockout'
+                    || $existingMatch->stage !== $stage
+                    || (int) ($existingMatch->slot_no ?? 0) !== $slot
+                ) {
+                    $existingMatch->forceFill([
+                        'phase' => 'knockout',
+                        'stage' => $stage,
+                        'slot_no' => $slot,
+                    ])->save();
+                }
+            }
+        }
+    }
+
+    private function resolveKnockoutStructure(Tournament $tournament): ?array
+    {
+        $groupNames = $this->resolveGroupNames($tournament);
+        if ($groupNames === []) {
+            return null;
+        }
+
+        $teamsPerGroup = max(1, (int) ($tournament->knockout_teams_per_group ?? 2));
+        $totalQualified = count($groupNames) * $teamsPerGroup;
+        if ($totalQualified < 2) {
+            return null;
+        }
+
+        $bracketSize = $this->nextPowerOfTwo($totalQualified);
+
+        $rounds = [];
+        for ($size = $bracketSize; $size >= 2; $size = intdiv($size, 2)) {
+            $stage = $this->stageCodeForRoundSize($size);
+            $rounds[] = [
+                'size' => $size,
+                'stage' => $stage,
+                'label' => $this->stageLabel($stage, $size),
+                'match_count' => intdiv($size, 2),
+            ];
+        }
+
+        return [
+            'group_names' => $groupNames,
+            'teams_per_group' => $teamsPerGroup,
+            'total_qualified' => $totalQualified,
+            'bracket_size' => $bracketSize,
+            'rounds' => $rounds,
+        ];
+    }
+
+    private function resolveQualifiedTeamIds(Tournament $tournament, array $groupNames, int $teamsPerGroup): array
+    {
+        $standingsByGroup = [];
+        foreach ($groupNames as $groupName) {
+            $standingsByGroup[$groupName] = $this->calculateStandings($tournament, $groupName);
+        }
+
+        $qualifiedTeamIds = [];
+
+        for ($rankIndex = 0; $rankIndex < $teamsPerGroup; $rankIndex++) {
+            foreach ($groupNames as $groupName) {
+                $teamId = $standingsByGroup[$groupName][$rankIndex]['db_id'] ?? null;
+                if ($teamId === null) {
+                    continue;
+                }
+
+                $qualifiedTeamIds[] = (int) $teamId;
+            }
+        }
+
+        return $qualifiedTeamIds;
+    }
+
+    private function seedFirstRoundPairings(array $qualifiedTeamIds, int $bracketSize): array
+    {
+        $seeds = array_values($qualifiedTeamIds);
+
+        while (count($seeds) < $bracketSize) {
+            $seeds[] = null;
+        }
+
+        $pairings = [];
+        $matchCount = intdiv($bracketSize, 2);
+
+        for ($index = 0; $index < $matchCount; $index++) {
+            $pairings[$index + 1] = [
+                $seeds[$index] ?? null,
+                $seeds[$bracketSize - 1 - $index] ?? null,
+            ];
+        }
+
+        return $pairings;
+    }
+
+    private function buildKnockoutMatchKey(string $stage, int $slot): string
+    {
+        if (in_array($stage, ['qf', 'sf', 'f'], true)) {
+            return $stage.$slot;
+        }
+
+        return $stage.'_'.$slot;
+    }
+
+    private function stageCodeForRoundSize(int $roundSize): string
+    {
+        return match ($roundSize) {
+            2 => 'f',
+            4 => 'sf',
+            8 => 'qf',
+            default => 'r'.$roundSize,
+        };
+    }
+
+    private function stageLabel(string $stage, int $roundSize): string
+    {
+        return match ($stage) {
+            'f' => 'Chung kết',
+            'sf' => 'Bán kết',
+            'qf' => 'Tứ kết',
+            default => 'Vòng 1/'.$roundSize,
+        };
+    }
+
+    private function nextPowerOfTwo(int $value): int
+    {
+        $power = 1;
+
+        while ($power < $value) {
+            $power *= 2;
+        }
+
+        return $power;
+    }
+
     private function syncNextMatch(TournamentMatch $match, ?int $teamAId, ?int $teamBId): void
     {
-        $changed = $match->team_a_id !== $teamAId || $match->team_b_id !== $teamBId;
+        $currentTeamAId = $match->team_a_id !== null ? (int) $match->team_a_id : null;
+        $currentTeamBId = $match->team_b_id !== null ? (int) $match->team_b_id : null;
+
+        $changed = $currentTeamAId !== $teamAId || $currentTeamBId !== $teamBId;
 
         $payload = [
             'team_a_id' => $teamAId,
@@ -518,7 +834,27 @@ class TournamentStateService
             $payload['score_details'] = null;
             $payload['lock_version'] = 0;
             $payload['status'] = 'pending';
-        } else {
+        }
+
+        if ($teamAId === null && $teamBId === null) {
+            $payload['status'] = 'pending';
+            $payload['winner_team_id'] = null;
+            $payload['score_a'] = 0;
+            $payload['score_b'] = 0;
+            $payload['score_details'] = null;
+        } elseif ($teamAId !== null && $teamBId === null) {
+            $payload['status'] = 'pending';
+            $payload['winner_team_id'] = null;
+            $payload['score_a'] = 0;
+            $payload['score_b'] = 0;
+            $payload['score_details'] = null;
+        } elseif ($teamAId === null && $teamBId !== null) {
+            $payload['status'] = 'pending';
+            $payload['winner_team_id'] = null;
+            $payload['score_a'] = 0;
+            $payload['score_b'] = 0;
+            $payload['score_details'] = null;
+        } elseif (! $changed) {
             $payload['winner_team_id'] = $this->resolveWinnerTeamId($match, $match->score_a, $match->score_b);
         }
 
@@ -528,7 +864,15 @@ class TournamentStateService
     private function winnerTeamId(TournamentMatch $match): ?int
     {
         if ($match->winner_team_id !== null) {
-            return $match->winner_team_id;
+            return (int) $match->winner_team_id;
+        }
+
+        if ($match->team_a_id !== null && $match->team_b_id === null) {
+            return (int) $match->team_a_id;
+        }
+
+        if ($match->team_b_id !== null && $match->team_a_id === null) {
+            return (int) $match->team_b_id;
         }
 
         return $this->resolveWinnerTeamId($match, $match->score_a, $match->score_b);

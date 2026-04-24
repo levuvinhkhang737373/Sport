@@ -4,9 +4,12 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Resources\MatchResource;
+use App\Models\MatchEvent;
+use App\Models\MatchProjection;
 use App\Models\Team;
 use App\Models\Tournament;
 use App\Models\TournamentMatch;
+use App\Models\TournamentGroup;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -192,6 +195,41 @@ class TournamentMatchApiController extends Controller
         }
     }
 
+    public function destroy(Request $request, Tournament $tournament, TournamentMatch $match): JsonResponse
+    {
+        try {
+            abort_unless((int) $match->tournament_id === (int) $tournament->id, 404);
+
+            MatchEvent::query()
+                ->where('matchable_type', $match->getMorphClass())
+                ->where('matchable_id', $match->id)
+                ->delete();
+
+            MatchProjection::query()
+                ->where('matchable_type', $match->getMorphClass())
+                ->where('matchable_id', $match->id)
+                ->delete();
+
+            $match->delete();
+
+            return $this->responseJson(
+                true,
+                'Xóa trận đấu thành công',
+                200,
+                null,
+                200
+            );
+        } catch (\Exception $exception) {
+            report($exception);
+
+            if ($exception instanceof ValidationException) {
+                return $this->responseJson(false, $exception->getMessage(), 422, $exception->errors(), 422);
+            }
+
+            return $this->responseJson(false, 'Server Error: '.$exception->getMessage(), 500, '', 500);
+        }
+    }
+
     private function preparePayloadForUpsert(Tournament $tournament, array $data, ?TournamentMatch $match): array
     {
         $phase = $data['phase'];
@@ -203,6 +241,17 @@ class TournamentMatchApiController extends Controller
             if ($groupName === '' || $matchNo === null) {
                 throw ValidationException::withMessages([
                     'group_name' => ['Trận vòng bảng bắt buộc group_name và match_no.'],
+                ]);
+            }
+
+            $groupExists = TournamentGroup::query()
+                ->where('tournament_id', $tournament->id)
+                ->where('code', $groupName)
+                ->exists();
+
+            if (! $groupExists) {
+                throw ValidationException::withMessages([
+                    'group_name' => ['Bảng đấu không tồn tại trong giải này.'],
                 ]);
             }
 

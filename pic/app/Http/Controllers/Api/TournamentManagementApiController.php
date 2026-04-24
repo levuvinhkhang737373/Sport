@@ -52,6 +52,7 @@ class TournamentManagementApiController extends Controller
                 'slug' => ['nullable', 'string', 'max:255'],
                 'sport_type' => ['required', 'in:pickleball,football'],
                 'status' => ['nullable', 'in:draft,ongoing,completed'],
+                'knockout_teams_per_group' => ['nullable', 'integer', 'min:1', 'max:32'],
             ]);
 
             $name = trim($data['name']);
@@ -80,6 +81,7 @@ class TournamentManagementApiController extends Controller
                 'sport_type' => $data['sport_type'],
                 'status' => $data['status'] ?? 'draft',
                 'knockout_locked_at' => null,
+                'knockout_teams_per_group' => (int) ($data['knockout_teams_per_group'] ?? 2),
             ]);
 
             return $this->responseJson(

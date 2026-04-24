@@ -10,6 +10,7 @@ class VerifyCsrfToken extends Middleware
         'api/v1/auth/login',
         'api/v1/auth/register',
         'api/v1/auth/logout',
+        'api/v1/tournaments',
         'api/v1/tournaments/*',
     ];
 }

@@ -16,6 +16,7 @@ class TournamentListResource extends JsonResource
             'sport_type' => $this->sport_type,
             'status' => $this->status,
             'knockout_locked_at' => $this->knockout_locked_at,
+            'knockout_teams_per_group' => (int) ($this->knockout_teams_per_group ?? 2),
             'teams_count' => $this->whenCounted('teams'),
             'matches_count' => $this->whenCounted('matches'),
             'players_count' => $this->whenCounted('players'),

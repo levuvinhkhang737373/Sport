@@ -46,7 +46,11 @@ class PickleballScoringStrategy implements ScoringStrategyInterface
             $currentSet[$team]--;
         }
 
-        if (max($currentSet['a'], $currentSet['b']) >= 11 && abs($currentSet['a'] - $currentSet['b']) >= 2) {
+        $maxPoint = max($currentSet['a'], $currentSet['b']);
+        $pointDiff = abs($currentSet['a'] - $currentSet['b']);
+        $isSetFinished = ($maxPoint >= 11 && $pointDiff >= 2) || $maxPoint >= 15;
+
+        if ($isSetFinished) {
             $sets = $scoreDetails['sets'] ?? [];
             if (! is_array($sets)) {
                 $sets = [];

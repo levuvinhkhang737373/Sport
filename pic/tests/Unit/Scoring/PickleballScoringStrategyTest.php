@@ -72,4 +72,24 @@ class PickleballScoringStrategyTest extends TestCase
         $this->assertSame(1, $projection->score1);
         $this->assertSame(0, $projection->score2);
     }
+
+    public function test_hard_cap_fifteen_closes_set_without_two_point_gap(): void
+    {
+        $strategy = new PickleballScoringStrategy();
+        $projection = $this->makeProjection();
+        $projection->state_snapshot = [
+            'score_details' => [
+                'sets' => [],
+                'current_set' => ['a' => 14, 'b' => 14],
+            ],
+        ];
+
+        $strategy->applyEvent($projection, $this->makeEvent('a', 'increment'));
+
+        $details = $projection->state_snapshot['score_details'];
+        $this->assertSame([['a' => 15, 'b' => 14]], $details['sets']);
+        $this->assertSame(['a' => 0, 'b' => 0], $details['current_set']);
+        $this->assertSame(1, $projection->score1);
+        $this->assertSame(0, $projection->score2);
+    }
 }

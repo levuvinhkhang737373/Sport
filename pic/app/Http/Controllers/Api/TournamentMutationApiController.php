@@ -30,19 +30,46 @@ class TournamentMutationApiController extends Controller
             abort_unless($match->tournament_id === $tournament->id, 404);
 
             $data = $request->validate([
-                'team' => ['required', 'in:a,b'],
-                'operation' => ['required', 'in:increment,decrement'],
+                'team' => ['nullable', 'in:a,b'],
+                'operation' => ['nullable', 'in:increment,decrement'],
+                'score_a' => ['nullable', 'integer', 'min:0', 'max:255'],
+                'score_b' => ['nullable', 'integer', 'min:0', 'max:255'],
                 'reason' => ['nullable', 'string', 'max:1000'],
             ]);
 
-            $this->matchScoringService->applyScore(
-                $tournament,
-                $match,
-                $data['team'],
-                $data['operation'],
-                $data['reason'] ?? null,
-                $request->user()?->id,
-            );
+            $hasManualScoreInput = array_key_exists('score_a', $data) || array_key_exists('score_b', $data);
+
+            if ($hasManualScoreInput) {
+                if (! array_key_exists('score_a', $data) || ! array_key_exists('score_b', $data)) {
+                    throw ValidationException::withMessages([
+                        'score' => ['Khi nhập tay tỉ số, bắt buộc truyền đủ score_a và score_b.'],
+                    ]);
+                }
+
+                $this->matchScoringService->setScoreline(
+                    $tournament,
+                    $match,
+                    (int) $data['score_a'],
+                    (int) $data['score_b'],
+                    $data['reason'] ?? null,
+                    $request->user()?->id,
+                );
+            } else {
+                if (! isset($data['team'], $data['operation'])) {
+                    throw ValidationException::withMessages([
+                        'score' => ['Bắt buộc truyền team + operation hoặc score_a + score_b.'],
+                    ]);
+                }
+
+                $this->matchScoringService->applyScore(
+                    $tournament,
+                    $match,
+                    $data['team'],
+                    $data['operation'],
+                    $data['reason'] ?? null,
+                    $request->user()?->id,
+                );
+            }
 
             if ($tournament->knockout_locked_at === null) {
                 $this->tournamentStateService->syncUnlockedQuarterfinals($tournament->fresh());
@@ -151,8 +178,20 @@ class TournamentMutationApiController extends Controller
                 'status' => ['required', 'in:pending,playing,finished'],
             ]);
 
+            $nextStatus = $data['status'];
+            $scoreA = (int) $match->score_a;
+            $scoreB = (int) $match->score_b;
+            $sportType = $tournament->sport_type ?? 'pickleball';
+
+            $winnerTeamId = null;
+            if ($nextStatus === 'finished' && $scoreA !== $scoreB) {
+                $winnerTeamId = $scoreA > $scoreB ? $match->team_a_id : $match->team_b_id;
+            }
+
+
             $match->update([
-                'status' => $data['status'],
+                'status' => $nextStatus,
+                'winner_team_id' => $nextStatus === 'finished' ? $winnerTeamId : null,
                 'lock_version' => ((int) $match->lock_version) + 1,
             ]);
 

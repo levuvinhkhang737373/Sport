@@ -22,7 +22,7 @@ class TournamentStateApiController extends Controller
     public function show(Request $request): JsonResponse
     {
         try {
-            $tournament = $this->resolveCurrentTournament();
+            $tournament = Tournament::query()->orderBy('id')->firstOrFail();
 
             return $this->responseJson(
                 true,
@@ -30,7 +30,9 @@ class TournamentStateApiController extends Controller
                 200,
                 $this->buildAuthenticatedPayload($request, $tournament),
                 200
-            );
+            )->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                ->header('Pragma', 'no-cache')
+                ->header('Expires', '0');
         } catch (\Exception $exception) {
             report($exception);
 
@@ -51,7 +53,9 @@ class TournamentStateApiController extends Controller
                 200,
                 $this->buildAuthenticatedPayload($request, $tournament),
                 200
-            );
+            )->header('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0')
+                ->header('Pragma', 'no-cache')
+                ->header('Expires', '0');
         } catch (\Exception $exception) {
             report($exception);
 
@@ -66,7 +70,7 @@ class TournamentStateApiController extends Controller
     public function showPublic(Request $request): JsonResponse
     {
         try {
-            $tournament = $this->resolveCurrentTournament();
+            $tournament = Tournament::query()->orderBy('id')->firstOrFail();
 
             return $this->responseJson(
                 true,
@@ -130,14 +134,5 @@ class TournamentStateApiController extends Controller
         return [
             'state' => new TournamentStateResource($state),
         ];
-    }
-
-    private function resolveCurrentTournament(): Tournament
-    {
-        return Tournament::query()
-            ->orderByRaw("CASE status WHEN 'ongoing' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END")
-            ->orderByDesc('updated_at')
-            ->orderByDesc('id')
-            ->firstOrFail();
     }
 }

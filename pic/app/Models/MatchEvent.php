@@ -40,7 +40,7 @@ class MatchEvent extends Model
     public function matchable(): MorphTo
     {
         return $this->morphTo();
-    }
+}
 
     public function team(): BelongsTo
     {

@@ -3,12 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Resources\AuthSessionResource;
 use App\Http\Resources\AuthUserResource;
 use App\Models\User;
 use App\Support\ApiResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 
 class AuthApiController extends Controller
@@ -24,16 +25,20 @@ class AuthApiController extends Controller
                 'remember' => ['nullable', 'boolean'],
             ]);
 
-            if (! Auth::attempt([
-                'username' => $credentials['username'],
-                'password' => $credentials['password'],
-            ], $request->boolean('remember'))) {
+            $user = User::query()->where('username', $credentials['username'])->first();
+
+            if (! $user || ! Hash::check($credentials['password'], $user->password)) {
                 return $this->responseJson(false, 'Sai tên đăng nhập hoặc mật khẩu.', 422, '', 422);
             }
 
-            $request->session()->regenerate();
+            $plainTextToken = $user->createToken($request->userAgent() ?: 'web-client')->plainTextToken;
 
-            return $this->responseJson(true, 'Đăng nhập thành công', 200, new AuthUserResource($request->user()), 200);
+            return $this->responseJson(true, 'Đăng nhập thành công', 200, new AuthSessionResource([
+                'access_token' => $plainTextToken,
+                'token_type' => 'Bearer',
+                'expires_at' => null,
+                'user' => $user,
+            ]), 200);
         } catch (\Exception $exception) {
             report($exception);
 
@@ -61,10 +66,14 @@ class AuthApiController extends Controller
                 'password' => $data['password'],
             ]);
 
-            Auth::login($user);
-            $request->session()->regenerate();
+            $plainTextToken = $user->createToken($request->userAgent() ?: 'web-client')->plainTextToken;
 
-            return $this->responseJson(true, 'Đăng ký thành công', 201, new AuthUserResource($request->user()), 201);
+            return $this->responseJson(true, 'Đăng ký thành công', 201, new AuthSessionResource([
+                'access_token' => $plainTextToken,
+                'token_type' => 'Bearer',
+                'expires_at' => null,
+                'user' => $user,
+            ]), 201);
         } catch (\Exception $exception) {
             report($exception);
 
@@ -94,9 +103,11 @@ class AuthApiController extends Controller
     public function logout(Request $request): JsonResponse
     {
         try {
-            Auth::logout();
-            $request->session()->invalidate();
-            $request->session()->regenerateToken();
+            $user = $request->user();
+
+            if ($user?->currentAccessToken()) {
+                $user->currentAccessToken()->delete();
+            }
 
             return $this->responseJson(true, 'Đăng xuất thành công', 200, null, 200);
         } catch (\Exception $exception) {

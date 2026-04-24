@@ -1,6 +1,6 @@
 @AGENTS.md
-# Project Flow & Rules: BE_SmartConnection
-Dự án này là Laravel backend sử dụng kiến trúc MVC. Cache dùng Redis, Database chính là MySQL, realtime dùng Soketi và chạy trên nền Octane. Mọi logic phức tạp phải đẩy vào Queues, không chạy đồng bộ. Khi tạo API luôn dùng API Resources.
+# Project Flow & Rules: 
+Dự án này là Laravel backend sử dụng kiến trúc MVC. Cache dùng Redis, Database chính là MySQL, realtime dùng Soketi và chạy trên nền Octane,Frontend NextJS. Mọi logic phức tạp phải đẩy vào Queues, không chạy đồng bộ. Khi tạo API luôn dùng API Resources.
 
 - Bạn là một Autonomous Agent (Đặc vụ tự trị). Tôi đã cấp full quyền. Bạn PHẢI TỰ DÙNG các công cụ của mình để đọc file, chạy lệnh shell (`cat`, `ls`, `grep`) để tự mò đường dẫn và đọc dữ liệu.
 - Làm xong việc thì báo cáo, không hỏi dư thừa. Không cần hỏi tôi có chấp nhận hay không, cứ tự động thực thi và báo cáo những gì đã sửa.
@@ -52,8 +52,8 @@ public function index()
         }
     }
     chỉ bọc trong 1 trycatch lớn duy nhất và trả response json phải dùng hàm trong Helper
-5. **Testing & Postman:** Tự viết Unit Test và đảm bảo chạy pass. Tạo dữ liệu test raw Postman (nếu cần thiết cho Store/Update).
-6. **Reload:** Chạy command Octane reload.
+<!-- 5. **Testing & Postman:** Tự viết Unit Test và đảm bảo chạy pass. Tạo dữ liệu test raw Postman (nếu cần thiết cho Store/Update). --> hiện tại k cần 
+<!-- 6. **Reload:** Chạy command Octane reload. --> hiện tại project này k có
 7 **Quy tắc đặt tên API (RESTful Standard):** BẮT BUỘC tuân thủ chặt chẽ chuẩn REST.
   + Chỉ dùng danh từ số nhiều (plural nouns) cho resource, KHÔNG chứa động từ trong URL.
   + Định hướng hành động bằng HTTP Method: `GET` (lấy danh sách/chi tiết), `POST` (tạo mới), `PUT/PATCH` (cập nhật), `DELETE` (xóa).

@@ -40,9 +40,7 @@ class MatchScoringService
 
             $after = $this->snapshot($lockedMatch);
             if ($before === $after) {
-                throw ValidationException::withMessages([
-                    'score' => ['Điểm không thay đổi nên hệ thống không ghi lịch sử.'],
-                ]);
+                return $lockedMatch->fresh();
             }
 
             $lockedMatch->lock_version = ((int) $lockedMatch->lock_version) + 1;
@@ -158,7 +156,6 @@ class MatchScoringService
             $before = $this->snapshot($lockedMatch);
             $this->restoreFromSnapshot($lockedMatch, $restoreTo);
             $after = $this->snapshot($lockedMatch);
-
             if ($before === $after) {
                 throw ValidationException::withMessages([
                     'undo' => ['Không còn thao tác hợp lệ để hoàn tác.'],
@@ -286,6 +283,81 @@ class MatchScoringService
             && ($details['current_set']['a'] ?? 0) === 0
             && ($details['current_set']['b'] ?? 0) === 0
             && count($details['sets']) === 0;
+    }
+
+    public function setScoreline(
+        Tournament $tournament,
+        TournamentMatch $match,
+        int $scoreA,
+        int $scoreB,
+        ?string $reason,
+        ?int $actorUserId
+    ): TournamentMatch {
+        return DB::transaction(function () use ($tournament, $match, $scoreA, $scoreB, $reason, $actorUserId) {
+            $lockedMatch = TournamentMatch::query()
+                ->whereKey($match->id)
+                ->where('tournament_id', $tournament->id)
+                ->lockForUpdate()
+                ->firstOrFail();
+
+            $before = $this->snapshot($lockedMatch);
+
+            $lockedMatch->score_a = $scoreA;
+            $lockedMatch->score_b = $scoreB;
+
+            if (($tournament->sport_type ?? 'pickleball') === 'pickleball') {
+                $this->synchronizePickleballManualState($lockedMatch);
+            } else {
+                $this->synchronizeFootballState($lockedMatch);
+                $lockedMatch->winner_team_id = $this->resolveWinnerTeamId($tournament, $lockedMatch);
+            }
+
+            $after = $this->snapshot($lockedMatch);
+            if ($before === $after) {
+                return $lockedMatch->fresh();
+            }
+
+            $lockedMatch->lock_version = ((int) $lockedMatch->lock_version) + 1;
+            $lockedMatch->save();
+
+            $this->createHistory(
+                $lockedMatch,
+                'update',
+                $before,
+                $after,
+                $reason,
+                $actorUserId,
+                ['action' => 'set_scoreline', 'score_a' => $scoreA, 'score_b' => $scoreB]
+            );
+
+            return $lockedMatch->fresh();
+        });
+    }
+
+    private function synchronizeFootballState(TournamentMatch $match): void
+    {
+        if ((int) $match->score_a === 0 && (int) $match->score_b === 0) {
+            $match->status = 'pending';
+            return;
+        }
+
+        $match->status = 'playing';
+    }
+
+    private function synchronizePickleballManualState(TournamentMatch $match): void
+    {
+        $scoreA = (int) $match->score_a;
+        $scoreB = (int) $match->score_b;
+
+        if ($scoreA === 0 && $scoreB === 0) {
+            $match->status = 'pending';
+            $match->winner_team_id = null;
+
+            return;
+        }
+
+        $match->status = 'playing';
+        $match->winner_team_id = null;
     }
 
     private function emptyPickleballDetails(): array
