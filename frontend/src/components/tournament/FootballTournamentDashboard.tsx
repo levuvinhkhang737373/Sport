@@ -136,9 +136,9 @@ export default function FootballTournamentDashboard({ initialData }: FootballTou
   async function handleUndo(matchId: number) {
     if (!canManage) return;
 
-    const match = data.state.schedule[Object.keys(data.state.schedule)[0]]?.find(m => m.match_id === matchId) 
-                  || Object.values(data.state.schedule).flat().find(m => m.match_id === matchId);
-    
+    const match = data.state.schedule[Object.keys(data.state.schedule)[0]]?.find(m => m.match_id === matchId)
+      || Object.values(data.state.schedule).flat().find(m => m.match_id === matchId);
+
     if (!match) return;
 
     const persistedA = Number(match.s1 ?? 0);
@@ -269,7 +269,7 @@ export default function FootballTournamentDashboard({ initialData }: FootballTou
       ...current,
       [side]: value,
     };
-    
+
     setScoreDrafts((prev) => {
       const updated = {
         ...prev,
@@ -365,7 +365,12 @@ export default function FootballTournamentDashboard({ initialData }: FootballTou
 
         <div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-[1fr_auto_1fr]">
           <div className="min-w-0 space-y-1.5 text-center">
-            <p className={`break-words text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s1 ?? 0) < Number(match.s2 ?? 0) ? "opacity-50" : ""}`}>{teamLabelA}</p>
+            <p
+              title={teamLabelA}
+              className={`h-8 overflow-hidden px-1 text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s1 ?? 0) < Number(match.s2 ?? 0) ? "opacity-50" : ""}`}
+            >
+              {teamLabelA}
+            </p>
             <div className="text-2xl font-black text-blue-700">{readDraftScore(match).a || 0}</div>
             <div className="mx-auto flex items-center justify-center gap-1">
               <button
@@ -395,7 +400,12 @@ export default function FootballTournamentDashboard({ initialData }: FootballTou
           <div className="hidden text-sm font-black text-slate-500 sm:block">:</div>
 
           <div className="min-w-0 space-y-1.5 text-center">
-            <p className={`break-words text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s2 ?? 0) < Number(match.s1 ?? 0) ? "opacity-50" : ""}`}>{teamLabelB}</p>
+            <p
+              title={teamLabelB}
+              className={`h-8 overflow-hidden px-1 text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s2 ?? 0) < Number(match.s1 ?? 0) ? "opacity-50" : ""}`}
+            >
+              {teamLabelB}
+            </p>
             <div className="text-2xl font-black text-blue-700">{readDraftScore(match).b || 0}</div>
             <div className="mx-auto flex items-center justify-center gap-1">
               <button
@@ -639,8 +649,8 @@ export default function FootballTournamentDashboard({ initialData }: FootballTou
                       return (
                         <article key={`${round.stage}-${match.match_id}`} className="min-w-0 overflow-hidden rounded-xl border bg-slate-50 p-3">
 
-                          <p className={`text-sm font-semibold ${getTeamNameClass(match, "a")}`}>{displayTeamA}</p>
-                          <p className={`mb-3 text-sm font-semibold ${getTeamNameClass(match, "b")}`}>{displayTeamB}</p>
+                          <p title={displayTeamA} className={`truncate text-sm font-semibold ${getTeamNameClass(match, "a")}`}>{displayTeamA}</p>
+                          <p title={displayTeamB} className={`mb-3 truncate text-sm font-semibold ${getTeamNameClass(match, "b")}`}>{displayTeamB}</p>
                           {renderScorePanel(match, displayTeamA, displayTeamB)}
                         </article>
                       );

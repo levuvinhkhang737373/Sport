@@ -441,7 +441,12 @@ export default function PickleballTournamentDashboard({ initialData }: Picklebal
         {canManage ? (
           <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
             <div className="min-w-0 space-y-2 text-center">
-              <p className={`break-words text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s1 ?? 0) < Number(match.s2 ?? 0) ? "opacity-50" : ""}`}>{teamLabelA}</p>
+              <p
+                title={teamLabelA}
+                className={`h-8 overflow-hidden px-1 text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s1 ?? 0) < Number(match.s2 ?? 0) ? "opacity-50" : ""}`}
+              >
+                {teamLabelA}
+              </p>
               <div className="mx-auto flex items-center justify-center gap-1">
                 <button
                   type="button"
@@ -472,7 +477,12 @@ export default function PickleballTournamentDashboard({ initialData }: Picklebal
             <div className="hidden text-sm font-black text-slate-500 sm:block">:</div>
 
             <div className="min-w-0 space-y-2 text-center">
-              <p className={`break-words text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s2 ?? 0) < Number(match.s1 ?? 0) ? "opacity-50" : ""}`}>{teamLabelB}</p>
+              <p
+                title={teamLabelB}
+                className={`h-8 overflow-hidden px-1 text-[11px] font-semibold leading-4 text-slate-500 ${match.status === "finished" && Number(match.s2 ?? 0) < Number(match.s1 ?? 0) ? "opacity-50" : ""}`}
+              >
+                {teamLabelB}
+              </p>
               <div className="mx-auto flex items-center justify-center gap-1">
                 <button
                   type="button"
@@ -514,11 +524,16 @@ export default function PickleballTournamentDashboard({ initialData }: Picklebal
 
             </div>
 
-            {isFinished ? (
-              <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
+            <div className="mt-3">
+              <p
+                className={`rounded-lg border px-3 py-2 text-xs font-semibold ${isFinished
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                  : "border-transparent bg-transparent text-transparent"
+                  }`}
+              >
                 Trận đã kết thúc. Có thể nhập lại tỉ số nếu cần chỉnh sửa.
               </p>
-            ) : null}
+            </div>
           </>
         ) : null}
 
@@ -757,8 +772,8 @@ export default function PickleballTournamentDashboard({ initialData }: Picklebal
 
                       return (
                         <article key={`${round.stage}-${match.match_id}`} className="min-w-0 overflow-hidden rounded-xl border bg-slate-50 p-3">
-                          <p className={`text-sm font-semibold ${getTeamNameClass(match, "a")}`}>{displayTeamA}</p>
-                          <p className={`mb-3 text-sm font-semibold ${getTeamNameClass(match, "b")}`}>{displayTeamB}</p>
+                          <p title={displayTeamA} className={`truncate text-sm font-semibold ${getTeamNameClass(match, "a")}`}>{displayTeamA}</p>
+                          <p title={displayTeamB} className={`mb-3 truncate text-sm font-semibold ${getTeamNameClass(match, "b")}`}>{displayTeamB}</p>
                           {renderPickleballPanel(match, displayTeamA, displayTeamB)}
                         </article>
                       );
